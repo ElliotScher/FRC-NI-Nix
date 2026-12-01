@@ -1,0 +1,43 @@
+{
+  "year": 2026,
+  "isoName": "ni-frc-2026-game-tools_26.0.0_offline.iso",
+  "version": "26.0.0",
+  "url": "https://download.ni.com/support/nipkg/products/ni-f/ni-frc-2026-game-tools/26.0/offline/ni-frc-2026-game-tools_26.0.0_offline.iso",
+  "hash": "sha256-oLP8xdihdWuW3jgZLyx9Bbns+IZ5W0U4Vpd78C2PoAM=",
+  "wine": "wineWow64Packages.stable",
+  "winVersion": "win10",
+  "roots": [
+    "ni-frc-driver-station",
+    "ni-frc-labview-2025-utilities"
+  ],
+  "exclude": [],
+  "skipExecutes": [],
+  "apps": {
+    "driverStation": {
+      "pname": "frc-driver-station",
+      "name": "FRC Driver Station",
+      "exe": "C:\\Program Files (x86)\\FRC Driver Station\\DriverStation.exe"
+    },
+    "logViewer": {
+      "pname": "frc-ds-log-viewer",
+      "name": "FRC Driver Station Log Viewer",
+      "exe": "C:\\Program Files (x86)\\FRC Driver Station\\DS_LogFileViewer.exe"
+    },
+    "dashboard": {
+      "pname": "frc-labview-dashboard",
+      "name": "FRC LabVIEW Dashboard",
+      "exe": "C:\\Program Files (x86)\\FRC Dashboard\\Dashboard.exe"
+    },
+    "imagingTool": {
+      "pname": "roborio-imaging-tool",
+      "name": "roboRIO Imaging Tool",
+      "exe": "C:\\Program Files (x86)\\National Instruments\\LabVIEW 2025\\project\\roboRIO Tool\\roboRIO_ImagingTool.exe"
+    }
+  },
+  "roborio2": {
+    "utilitiesPackage": "ni-frc-labview-2025-utilities",
+    "cabKey": "LAAAAA.27143203_E48D_4A72_B84E_34E171A6E095",
+    "fileName": "FRC_roboRIO2_2026_v1.2.img.zip"
+  },
+  "status": "spike: installs; DS UI renders then freezes (see docs/compat.md)"
+}
