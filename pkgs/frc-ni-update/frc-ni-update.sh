@@ -1,12 +1,11 @@
 # frc-ni-update SEASON ISO_YEAR VERSION [--out versions/]
 #
-#   frc-ni-update 2025 2025 25.0.1
+#   frc-ni-update 2027 2027 27.0.0
 #
-# Prefetches NI's offline Game Tools ISO, works out the root packages, the
-# FRC Utilities package and the roboRIO 2 SD image's cab key, and writes
-# versions/<SEASON>.json. ISO_YEAR is the year in NI's file name, which can
-# differ from the season (the 20.0.1 ISO is ni-frc-2020-* but holds the 2021
-# season).
+# Prefetches NI's offline FRC Game Tools ISO, finds the FRC Utilities package
+# and the roboRIO 2 SD image's cabinet key, and writes versions/<SEASON>.json.
+# ISO_YEAR is the year in NI's file name, which can differ from the season
+# (the 20.0.1 ISO is ni-frc-2020-* but holds the 2021 season).
 
 usage() { echo "usage: frc-ni-update SEASON ISO_YEAR VERSION [--out DIR]" >&2; exit 2; }
 [ "$#" -ge 3 ] || usage
@@ -32,22 +31,24 @@ iso=${pf[1]}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-7z x -y -o"$work/iso" "$iso" feeds pool >/dev/null
+7z x -y -o"$work/iso" "$iso" feeds >/dev/null
 
-list=$(nipkg-tools list "$work/iso")
-ds=$(cut -f1 <<<"$list" | grep -E '^ni-frc(-[0-9]{4})?-driver-station$' | head -1)
-util=$(cut -f1 <<<"$list" | grep -E '^ni-frc-.*utilities$' | head -1)
-[ -n "$ds" ] && [ -n "$util" ] || { echo "could not find DS/utilities packages:" >&2; cut -f1 <<<"$list" | grep frc >&2; exit 1; }
-echo "==> driver station: $ds   utilities: $util" >&2
+# The NIPM feed index is a Debian-style Packages file (CRLF, maybe a BOM).
+packages=$(find "$work/iso/feeds" -name Packages | head -1)
+index=$(tr -d '\r' < "$packages" | sed 's/^\xEF\xBB\xBF//')
+util=$(awk '/^Package: ni-frc-.*utilities$/ { print $2; exit }' <<<"$index")
+[ -n "$util" ] || { echo "no FRC Utilities package in the feed" >&2; exit 1; }
+file=$(awk -v p="$util" '
+  /^Package: / { cur = $2 }
+  /^Filename: / && cur == p { sub(/^Filename: /, ""); gsub(/\\/, "/"); print; exit }' <<<"$index")
+echo "==> utilities: $util ($file)" >&2
 
+pool=${file#*pool/}
+7z x -y -o"$work/iso" "$iso" "pool/$pool" >/dev/null
 mkdir "$work/u"
-( cd "$work/u" && ar x "$work"/iso/pool/"${util}"_*.nipkg && tar xf data.tar.* )
+( cd "$work/u" && ar x "$work/iso/pool/$pool" && tar xf data.tar.* )
 msi=$(find "$work/u" -iname '*.msi' | head -1)
-files=$(msiinfo export "$msi" File | tr -d '\r')
-rio2=$(awk -F'\t' '$3 ~ /roboRIO2_.*\.img\.zip$/ {print $1 "\t" $3}' <<<"$files" | head -1)
-lvdir=$(msiinfo export "$msi" Directory | tr -d '\r' | awk -F'\t' '$1 ~ /^LV20[0-9][0-9]DIR$/ {print $1}' | head -1)
-lvyear=${lvdir#LV}; lvyear=${lvyear%DIR}
-[ -n "$lvyear" ] || lvyear=$(sed -nE 's/.*labview-(20[0-9]{2}).*/\1/p' <<<"$util" | head -1)
+rio2=$(msiinfo export "$msi" File | tr -d '\r' | awk -F'\t' '$3 ~ /roboRIO2_.*\.img\.zip$/ {print $1 "\t" $3}' | head -1)
 
 if [ -n "$rio2" ]; then
   key=$(cut -f1 <<<"$rio2"); fn=$(cut -f2 <<<"$rio2"); fn=${fn#*|}
@@ -56,25 +57,9 @@ else
   rio2json=null
 fi
 
-# shellcheck disable=SC1003 # a Windows path ending in a backslash, not an escape
-PF='C:\Program Files (x86)\'
 mkdir -p "$out"
-jq -n \
-  --argjson year "$season" --arg isoName "$name" --arg version "$version" \
-  --arg url "$url" --arg hash "$hash" --arg ds "$ds" --arg util "$util" \
-  --arg pf "$PF" --arg lv "$lvyear" --argjson rio2 "$rio2json" '
-{
-  year: $year, isoName: $isoName, version: $version, url: $url, hash: $hash,
-  wine: "wineWow64Packages.stable", winVersion: "win10",
-  roots: [$ds, $util], exclude: [], skipExecutes: [],
-  apps: {
-    driverStation: {pname: "frc-driver-station", name: "FRC Driver Station", exe: ($pf + "FRC Driver Station\\DriverStation.exe")},
-    logViewer: {pname: "frc-ds-log-viewer", name: "FRC Driver Station Log Viewer", exe: ($pf + "FRC Driver Station\\DS_LogFileViewer.exe")},
-    dashboard: {pname: "frc-labview-dashboard", name: "FRC LabVIEW Dashboard", exe: ($pf + "FRC Dashboard\\Dashboard.exe")},
-    imagingTool: {pname: "roborio-imaging-tool", name: "roboRIO Imaging Tool", exe: ($pf + "National Instruments\\LabVIEW " + $lv + "\\project\\roboRIO Tool\\roboRIO_ImagingTool.exe")}
-  },
-  roborio2: $rio2,
-  status: "untested"
-}' > "$out/$season.json"
-
+jq -n --argjson year "$season" --arg isoName "$name" --arg version "$version" \
+  --arg url "$url" --arg hash "$hash" --argjson rio2 "$rio2json" \
+  '{year: $year, isoName: $isoName, version: $version, url: $url, hash: $hash, roborio2: $rio2}' \
+  > "$out/$season.json"
 echo "==> wrote $out/$season.json" >&2

@@ -8,10 +8,9 @@
   jq,
   curl,
   msitools,
-  nipkg-tools,
 }:
 let
-  # msitools' own test suite currently fails in nixpkgs-unstable; the tools work.
+  # msitools' own test suite fails in some nixpkgs revisions; the tools work.
   msitools' = msitools.overrideAttrs { doCheck = false; };
 in
 writeShellApplication {
@@ -24,7 +23,6 @@ writeShellApplication {
     jq
     curl
     msitools'
-    nipkg-tools
   ];
   text = builtins.readFile ./frc-ni-update.sh;
   meta = {

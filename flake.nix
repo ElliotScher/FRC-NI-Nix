@@ -1,5 +1,5 @@
 {
-  description = "NI FRC Game Tools (Driver Station, roboRIO Imaging Tool, LabVIEW Dashboard) on NixOS via Wine, with a Windows VM fallback";
+  description = "FRC robot tools on NixOS: a self-installing Windows VM with the official NI Driver Station and Phoenix Tuner X, plus a roboRIO 2 SD flasher";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -10,68 +10,46 @@
     let
       inherit (nixpkgs) lib;
 
-      # LabVIEW-based NI tools are x86-only.
+      # The NI tools and the Windows VM are x86-only.
       system = "x86_64-linux";
 
-      pkgsFor =
-        system:
-        import nixpkgs {
-          inherit system;
-          config.allowUnfreePredicate =
-            pkg: lib.hasPrefix "ni-frc" (lib.getName pkg) || (pkg.meta.frcNi or false);
-        };
-
-      pkgs = pkgsFor system;
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfreePredicate =
+          pkg: lib.hasPrefix "ni-frc" (lib.getName pkg) || (pkg.meta.frcNi or false);
+      };
 
       frcNi = import ./default.nix { inherit pkgs; };
     in
     {
       lib = {
-        inherit (frcNi) mkGameTools years latestYear;
+        inherit (frcNi) mkSeason years latestYear;
       };
 
-      # nix build .#legacyPackages.x86_64-linux.y2026.driverStation
+      # nix build .#legacyPackages.x86_64-linux.y2026.roborio2Image
       legacyPackages.${system} = frcNi;
 
       packages.${system} = {
-        inherit (frcNi) nipkg-tools frc-ni-update;
-        default = frcNi.latest.driverStation;
-        frc-driver-station = frcNi.latest.driverStation;
-        frc-roborio-imaging-tool = frcNi.latest.imagingTool;
-        frc-roborio2-sd-image = frcNi.latest.roborio2Image;
+        inherit (frcNi) frc-ni-update;
+        default = frcNi.latest.flashRoborio2;
         frc-flash-roborio2 = frcNi.latest.flashRoborio2;
+        frc-roborio2-sd-image = frcNi.latest.roborio2Image;
       };
 
-      overlays.default = final: prev: {
-        frc-ni = import ./default.nix { pkgs = final; };
-      };
-
-      nixosModules = {
-        default = self.nixosModules.frc-ni;
-        # Use this flake's pinned, tested build rather than rebuilding against the
-        # importing system's nixpkgs (a different Wine is a different, untested prefix).
-        frc-ni =
-          { lib, ... }:
-          {
-            imports = [ ./modules/ni-tools.nix ];
-            programs.frc-ni.packageSet = lib.mkDefault frcNi;
-          };
-        frc-windows-vm =
-          { lib, ... }:
-          {
-            imports = [ ./modules/windows-vm.nix ];
-            virtualisation.frc-windows-vm.packageSet = lib.mkDefault frcNi;
-          };
-      };
+      # One module, one namespace: `frc-ni.*`. It uses this flake's pinned (tested)
+      # package set rather than rebuilding against the importing system's nixpkgs.
+      nixosModules.default =
+        { lib, ... }:
+        {
+          imports = [ ./modules/frc-ni.nix ];
+          frc-ni.packageSet = lib.mkDefault frcNi;
+          frc-ni.source = lib.mkDefault self.outPath;
+        };
 
       checks.${system} = {
-        nipkg-tools = frcNi.nipkg-tools;
         module = import ./tests/module.nix {
           inherit pkgs;
-          modules = [
-            self.nixosModules.frc-ni
-            self.nixosModules.frc-windows-vm
-          ];
+          module = self.nixosModules.default;
         };
       };
 

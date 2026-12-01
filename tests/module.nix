@@ -1,29 +1,26 @@
-# NixOS VM test for the modules. Deliberately installs no Wine tools (that would
-# need the multi-GB ISO); it checks the system plumbing the DS depends on.
-{ pkgs, modules }:
+# NixOS VM test for the frc-ni module. The flasher and the Game Tools disc are off
+# (they need the 1.5 GB NI ISO); a dummy "Windows ISO" drives the VM lifecycle.
+{ pkgs, module }:
 pkgs.testers.runNixOSTest {
   name = "frc-ni-modules";
 
   nodes.machine =
     { ... }:
     {
-      imports = modules;
+      imports = [ module ];
       virtualisation.memorySize = 3072;
 
-      programs.frc-ni = {
+      frc-ni = {
         enable = true;
-        tools = [ ];
-      };
-
-      virtualisation.frc-windows-vm = {
-        enable = true;
-        year = null;
-        virtioWinIso = null;
-        diskSize = "1G";
-        memoryMiB = 512;
-        vcpus = 1;
-        # a stand-in "Windows ISO" turns on the unattended install + reprovisioning
-        windowsIso = "${pkgs.writeText "dummy-windows.iso" "not really windows"}";
+        flasher.enable = false;
+        vm = {
+          attachGameTools = false;
+          diskSize = "1G";
+          memoryMiB = 512;
+          vcpus = 1;
+          # a stand-in "Windows ISO" turns on the unattended install + reprovisioning
+          windowsIso = "${pkgs.writeText "dummy-windows.iso" "not really windows"}";
+        };
       };
 
     };
@@ -40,8 +37,13 @@ pkgs.testers.runNixOSTest {
         machine.wait_for_unit("avahi-daemon.service")
         machine.succeed("grep -q mdns /etc/nsswitch.conf")
 
-    with subtest("joystick hidraw uaccess rules installed"):
-        machine.succeed("grep -rq 'hidraw.*045e.*uaccess' /etc/udev/rules.d/")
+    with subtest("no Wine-era hidraw rules"):
+        machine.fail("grep -rqs 'hidraw.*idVendor.*045e' /etc/udev/rules.d/")
+
+    with subtest("fingerprint lists the source and the VM discs"):
+        fp = machine.succeed("cat /etc/frc-ni/fingerprint")
+        assert fp.startswith("source /nix/store/"), fp
+        assert "vm-windows " in fp and "vm-provision " in fp, fp
 
     with subtest("roboRIO USB tether config"):
         machine.succeed("lsmod | grep -q rndis_host || modinfo rndis_host")

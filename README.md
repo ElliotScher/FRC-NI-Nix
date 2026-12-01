@@ -1,159 +1,124 @@
 # FRC-NI-Nix
 
-The NI FRC Game Tools (Driver Station, DS Log Viewer, LabVIEW Dashboard, roboRIO
-Imaging Tool) on NixOS, for the 2026 roboRIO season.
+FRC robot tools on NixOS, for the 2026 roboRIO season:
 
-- **Wine first.** NI's offline Game Tools ISO is fetched from NI's public server. Its NI
-  Package Manager feed is read without NIPM, and every package's MSI is installed with
-  Wine's `msiexec` in dependency order, following the package's own `instructions` file.
-  The result is a read-only Wine prefix in the Nix store, and each launcher copies it into
-  `~/.local/share/frc-ni/<year>/` on first run.
-- **Native where possible.** The roboRIO 2.0 SD image comes straight out of the
-  Utilities MSI's cabinet, and `frc-flash-roborio2` writes it to a card. No Wine is
-  involved.
-- **Windows VM fallback.** This is a declarative libvirt VM with the Game Tools ISO
-  attached, USB passthrough, and a macvtap on the robot NIC. Use it for anything Wine
-  can't run, and for competitions.
-- **Phoenix Tuner X** runs in the Windows VM, installed automatically. CTRE's Android
-  build is ARM64-only, so it can't run in Waydroid on an x86_64 laptop, and the Windows
-  build is a Store app that Wine can't run.
+- **`frc-windows`:** a libvirt Windows VM that installs itself and runs the **official NI
+  Driver Station** and **CTRE Phoenix Tuner X**. Its passt networking forwards the DS's
+  ports from the host, so the DS and Tuner X both reach the robot. This has been tested on
+  a real robot over Ethernet.
+- **`frc-flash-roborio2`:** writes the season's roboRIO 2.0 SD image, pulled straight out
+  of NI's Game Tools ISO with no Wine and no Windows.
+- **Host networking:** the firewall opens the DS ports, mDNS resolves
+  `roborio-TEAM-frc.local`, and the roboRIO's USB link gets an address.
 
-> **Competition use:** only the official DS on real Windows is competition-safe. Use the
-> VM module or a Windows laptop at events. The Wine path is for the shop.
+NI's Game Tools ISO comes from NI's public download server. Windows you supply yourself;
+it isn't redistributable. Nothing from NI or Microsoft is stored in this repo.
 
-See [docs/compat.md](docs/compat.md) for what has been verified, per tool and per year.
-
-## Season
-
-| Season | ISO | Driver Station package | roboRIO 2 SD image |
-| --- | --- | --- | --- |
-| 2026 | `ni-frc-2026-game-tools_26.0.0` | `ni-frc-driver-station` | v1.2 |
-
-Only 2026 is shipped, but nothing in the Nix code is year-specific. Adding a season is a
-new `versions/<season>.json` (see [Adding a season](#adding-a-season)). 2027 and later
-(Systemcore) are out of scope. The new FIRST Driver Station is a different,
-cross-platform app.
+See [docs/compat.md](docs/compat.md) for what has been verified.
 
 ## Usage
 
-### NixOS
-
 ```nix
 {
-  inputs.frc-ni.url = "github:<you>/FRC-NI-Nix";
+  inputs.frc-ni-nix.url = "github:ElliotScher/FRC-NI-Nix";
 
-  outputs = { nixpkgs, frc-ni, ... }: {
+  outputs = { nixpkgs, frc-ni-nix, ... }: {
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        frc-ni.nixosModules.frc-ni
-        {
-          programs.frc-ni = {
+        frc-ni-nix.nixosModules.default
+        ({ pkgs, ... }: {
+          frc-ni = {
             enable = true;
-            year = 2026;
-            # tools = [ "driverStation" "logViewer" "dashboard" "imagingTool" "flashRoborio2" ];
+            vm.users = [ "you" ];
+            # Add the ISO to the store once:
+            #   nix-store --add-fixed sha256 Win11_25H2_English_x64_v2.iso
+            vm.windowsIso = pkgs.requireFile {
+              name = "Win11_25H2_English_x64_v2.iso";
+              hash = "sha256-...";
+              message = "nix-store --add-fixed sha256 Win11_25H2_English_x64_v2.iso";
+            };
           };
-        }
+        })
       ];
     };
   };
 }
 ```
 
-`programs.frc-ni` also:
+**What happens on the first switch:** with `vm.windowsIso` set, the VM installs itself,
+headless, from a generated answer-file disc:
+1. It wipes the VM's own disk.
+2. It installs Windows 11 Pro with Microsoft's generic key (unactivated).
+3. It creates an auto-logon local account, `frc`/`frc` by default.
+4. On first logon, it installs **Phoenix Tuner X** (winget) and the season's **NI Game
+   Tools** from the attached ISO, adds firewall rules for the DS, and powers off.
 
-- opens the DS's inbound ports (UDP 1150 and 1160, TCP 1750);
-- enables Avahi + nss-mdns so `roborio-TEAM-frc.local` resolves;
-- adds `uaccess` udev rules for controller hidraw nodes, which Wine's `winebus` reads;
-- sets up the roboRIO's USB network link (roboRIO at `172.22.11.2`; `cdc_eem`,
-  `cdc_ether`, `cdc_ncm` or `rndis_host`): DHCP plus a static `172.22.11.5/24`
-  fallback, never the default route.
+`systemctl status frc-windows-reprovision` shows progress. Afterwards, `frc-windows`
+starts the VM and opens its screen. `frc-windows --reinstall` redoes the install from
+scratch.
 
-### Without the module
+**Later switches:** changing anything that affects what's installed (the provisioning
+options, the Windows ISO or the Game Tools ISO) reinstalls the VM the same way. RAM, CPU
+and network changes just apply at the next start.
+
+**One Driver Station at a time:** while the VM runs, it holds the DS ports on the host.
+
+**Controllers:** hand them to the VM through the viewer's USB redirection menu, or list
+them in `frc-ni.vm.usbPassthrough`.
+
+### Options (`frc-ni.*`)
+
+| Option | Default | |
+| --- | --- | --- |
+| `enable` | `false` | Everything below |
+| `year` | latest | Season (`versions/<year>.json`) |
+| `flasher.enable` | `true` | `frc-flash-roborio2` |
+| `robotNetwork.{openFirewall,mdns,usbTether}` | `true` | Host-side DS ports, mDNS, roboRIO USB link |
+| `vm.enable` | `true` | The `frc-windows` VM |
+| `vm.windowsIso` | `null` | Your Windows ISO; turns on the unattended install |
+| `vm.autoInstall.{username,password,phoenixTunerX,extraWingetPackages,…}` | | What gets installed |
+| `vm.{memoryMiB,vcpus,diskSize}` | 6144 / 4 / 80G | |
+| `vm.driverStationForwarding` | `true` | passt with UDP 1150/1160 + TCP 1750 forwarded (off: libvirt NAT) |
+| `vm.robotInterface` | `null` | macvtap straight onto a robot NIC instead |
+| `vm.usbPassthrough` | `[ ]` | USB devices (vendor/product) given to the VM |
+
+`/etc/frc-ni/fingerprint` lists the store paths of the slow-to-build parts plus this
+repo's source path. Tools like a rebuild wrapper can compare it to tell whether the FRC
+tools are up to date, or rebuild exactly the installed version.
+
+### roboRIO 2 SD card
 
 ```sh
-nix run github:<you>/FRC-NI-Nix#frc-driver-station                       # latest season
-nix run github:<you>/FRC-NI-Nix#legacyPackages.x86_64-linux.y2026.dashboard
-nix run github:<you>/FRC-NI-Nix#legacyPackages.x86_64-linux.y2026.shell -- winecfg   # runs frc-ni-wine
-sudo nix run github:<you>/FRC-NI-Nix#frc-flash-roborio2 -- /dev/sdX
+sudo frc-flash-roborio2 /dev/sdX
 ```
-
-Each `yYYYY` attribute set has `driverStation`, `logViewer`, `dashboard`, `imagingTool`,
-`roborio2Image`, `flashRoborio2`, `shell` (a shell with `WINEPREFIX` set), `prefix`,
-`feed` and `iso`.
-
-The first build downloads the ISO (1.2–1.9 GB) and installs about 45 MSIs into a prefix,
-which takes a few minutes. The first launch copies the prefix (~2 GB) into
-`~/.local/share/frc-ni/<year>/prefix`. DS settings and logs are kept in
-`~/.local/share/frc-ni/<year>/userdata`, so they survive upgrades. Set `FRC_NI_HOME`
-to move that directory.
-
-### Windows VM
-
-```nix
-imports = [ frc-ni.nixosModules.frc-windows-vm ];
-virtualisation.frc-windows-vm = {
-  enable = true;
-  users = [ "you" ];
-  # You supply Windows (not redistributable); add it once with
-  #   nix-store --add-fixed sha256 Win11_25H2_English_x64_v2.iso
-  windowsIso = pkgs.requireFile {
-    name = "Win11_25H2_English_x64_v2.iso";
-    hash = "sha256-...";
-    message = "nix-store --add-fixed sha256 Win11_25H2_English_x64_v2.iso";
-  };
-  # autoInstall.phoenixTunerX = true;   # default
-  # robotInterface = "enp3s0";          # only needed for the official DS inside the VM
-};
-```
-
-With `windowsIso` set, the VM installs itself. A generated answer-file disc wipes the
-VM's own disk, installs Windows 11 Pro with Microsoft's generic key (unactivated), and
-creates an auto-logon local account (`frc`/`frc` by default). On first logon it installs
-**Phoenix Tuner X** with `winget` and the season's **NI Game Tools** from the attached
-ISO, then reboots. Run `frc-windows` to start the VM and open its screen. The first run
-does the whole install, which takes 30–60 minutes; the log is `C:\frc-provision.log`.
-
-Phoenix Tuner X works over libvirt's default NAT network: it connects out to the
-robot's Phoenix diagnostic server (`10.TE.AM.2` or your static roboRIO IP, port 1250).
-The official DS inside the VM needs the robot to reach it, so for that set
-`robotInterface` (a macvtap on the robot NIC) or forward the roboRIO's USB device with
-`usbPassthrough`.
-
-## How it works
-
-```
-NI ISO ──7z──▶ feed (feeds/ + pool/*.nipkg)
-                 │  nipkg-tools: parse Packages index, resolve Depends closure,
-                 │  topo-sort, read each package's `instructions`
-                 ▼
-   Windows 7 mode: Microsoft .NET 4.0 (gives mscoree.dll) → mscoree=native → NI's .NET 4.8
-                 ▼
-          wine msiexec /i <msi> /qn   (per package, dependency order, Windows 10 mode)
-                 ▼
-     read-only prefix in /nix/store ──cp on first run──▶ ~/.local/share/frc-ni/<year>/prefix
-```
-
-The DS needs the real .NET Framework: wine-mono crashes in NI's LabVIEW .NET interop.
-[docs/compat.md](docs/compat.md) explains why the .NET steps are ordered this way.
-
-`tools/fake-robot.py` answers DS control packets like a robot, so the DS can be tested
-without hardware: set the team number to `127.0.0.1`.
-
-`nipkg-tools` (`pkgs/nipkg-tools`) is a small stdlib-only Python tool. Its commands are
-`feeds`, `list`, `closure`, `inspect`, `plan`, `install` and `unpack`.
 
 ## Adding a season
 
 ```sh
-nix run .#frc-ni-update -- 2025 2025 25.0.1   # SEASON ISO_YEAR VERSION
+nix run .#frc-ni-update -- 2027 2027 27.0.0   # SEASON ISO_YEAR VERSION
 ```
 
-This prefetches the ISO and finds the DS and Utilities packages, the LabVIEW year (for the
-Imaging Tool path) and the roboRIO 2 image's cabinet key. It then writes
-`versions/<season>.json`. Nothing in the Nix code is year-specific.
+This prefetches the ISO and finds the FRC Utilities package and the roboRIO 2 image's
+cabinet key, then writes `versions/<season>.json`.
+
+## Developing
+
+`tools/fake-robot.py` answers DS control packets like a robot does, so the DS can be
+tested without hardware. Set the DS team number to the host running it.
+
+To try local changes in a system that uses this flake without pushing, override the
+input: `nixos-rebuild … --override-input frc-ni-nix path:/path/to/FRC-NI-Nix`.
+
+## History
+
+The first version ran the NI Driver Station under Wine. It installed NI's MSIs into a Nix-built Wine
+prefix, with .NET 4.0→4.8 in Windows 7 mode, and it worked against a real robot. The VM
+replaced it because it also runs Phoenix Tuner X (CTRE's Android build is ARM64-only,
+and the Windows build is a Store app Wine can't run), and it's competition-faithful.
+That code is in commit `a760d75`.
 
 ## License
 
-The Nix code and `nipkg-tools` are MIT. Everything fetched from NI is unfree and is
-never redistributed by this repo: each user's machine downloads it from NI.
+The Nix code is MIT. Everything fetched from NI is unfree and is downloaded from NI on
+each machine, never redistributed.
